@@ -47,6 +47,10 @@ impl TestBackend {
         aliases.insert("gst".to_string(), "git status".to_string());
         aliases.insert("gcm".to_string(), "git commit -m".to_string());
         aliases.insert("gd".to_string(), "git diff".to_string());
+        aliases.insert(
+            "gtenv".to_string(),
+            "TERM=xterm-256color git diff".to_string(),
+        );
 
         Self {
             cwd: RwLock::new(pwd),
@@ -182,10 +186,11 @@ fn dummy_git_completions(
         .split_whitespace()
         .map(|s| s.to_string())
         .collect();
-    // Drop the leading "git" command word; the dummy parser uses
-    // `no_binary_name = true`.
-    if tokens.first().map(String::as_str) == Some("git") {
-        tokens.remove(0);
+    // Drop leading environment assignments and the command word; the dummy
+    // parser uses `no_binary_name = true`.
+    let command_word = crate::shell::command_word_of_expansion(full_command);
+    if let Some(pos) = tokens.iter().position(|t| t == command_word) {
+        tokens.drain(..=pos);
     }
 
     // Determine if the cursor is at the end (i.e. completing a
@@ -622,11 +627,7 @@ impl ShellBackend for TestBackend {
             .as_deref()
             .filter(|alias| !alias.is_empty())
             .unwrap_or(command_word);
-        let cmd_word = alias_def
-            .split_whitespace()
-            .next()
-            .unwrap_or(alias_def)
-            .to_string();
+        let cmd_word = crate::shell::command_word_of_expansion(alias_def).to_string();
 
         let file_name = std::path::Path::new(&cmd_word)
             .file_name()

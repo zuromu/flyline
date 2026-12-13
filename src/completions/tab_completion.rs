@@ -65,11 +65,7 @@ fn run_comp_spec_completion(
     let alias_expanded_completion_context = completion_context
         .with_cursor_at_end_of_wuc()
         .with_expanded_alias(alias_def);
-    let alias_expanded_command_word = alias_def
-        .split_whitespace()
-        .next()
-        .unwrap_or(alias_def)
-        .to_string();
+    let alias_expanded_command_word = shell::command_word_of_expansion(alias_def).to_string();
     let alias_expanded_full_command = alias_expanded_completion_context.context.as_ref();
     let alias_expanded_cursor_byte_pos =
         alias_expanded_completion_context.cursor_byte_pos_context_relative();
@@ -1725,6 +1721,23 @@ mod tab_completion_tests {
             let outcome = apply_tab_complete_to_buffer(&mut buffer, &builder, &wuc);
             assert!(matches!(outcome, TabCompleteBufferOutcome::SoloAccepted));
             assert_eq!(buffer.buffer(), "gd --staged ");
+        }
+
+        #[test]
+        fn alias_gtenv_env_assignment_expands_to_real_command() {
+            // `gtenv` is aliased to `TERM=xterm-256color git diff` (see
+            // TestBackend::new). The command word used for the compspec lookup
+            // must be `git`, not the leading `TERM=...` assignment.
+            cd_to_example_fs();
+            let mut buffer = TextBuffer::new("gtenv --stag");
+            let comp_context =
+                get_completion_context(buffer.buffer(), buffer.cursor_byte_pos());
+            let wuc = comp_context.word_under_cursor.clone();
+            let builder = gen_completions_internal(&comp_context, false, false).expect("some completions");
+            assert_eq!(builder.len(), 1, "expected solo suggestion, got {:?}", builder.processed);
+            let outcome = apply_tab_complete_to_buffer(&mut buffer, &builder, &wuc);
+            assert!(matches!(outcome, TabCompleteBufferOutcome::SoloAccepted));
+            assert_eq!(buffer.buffer(), "gtenv --staged ");
         }
 
         // ------- filename completion against tests/example_fs ------------

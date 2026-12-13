@@ -7,6 +7,7 @@ pub use crate::grammar::{
 use crate::history::{HistoryEntry, HistoryManager, TimestampNanos};
 pub use crate::path::EXECUTABLES_ON_PATH;
 pub use crate::shell::CommandWordInfo;
+use crate::shell::command_word_of_expansion;
 use anyhow::Result;
 
 use libc::c_char;
@@ -834,11 +835,7 @@ pub fn resolve_completion_script_path(
         .as_deref()
         .filter(|alias| !alias.is_empty())
         .unwrap_or(command_word);
-    let cmd_word = alias_def
-        .split_whitespace()
-        .next()
-        .unwrap_or(alias_def)
-        .to_string();
+    let cmd_word = command_word_of_expansion(alias_def).to_string();
 
     // Get the base command filename
     let file_name = std::path::Path::new(&cmd_word)

@@ -276,6 +276,61 @@ pub trait ShellBackend: Sync {
     fn deprep_terminal(&self) {}
 }
 
+/// Split the first shell word off `s`, honouring single quotes, double quotes
+/// and backslash escapes. Returns the word and the remainder of `s`.
+fn split_first_shell_word(s: &str) -> (&str, &str) {
+    let mut chars = s.char_indices().peekable();
+    let mut quote: Option<char> = None;
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => {
+                    chars.next();
+                }
+                c if c.is_whitespace() => return (&s[..i], &s[i..]),
+                _ => {}
+            },
+        }
+    }
+    (s, "")
+}
+
+/// True if `word` is a shell environment assignment such as `TERM=xterm-256color`.
+fn is_env_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Return the command word an alias expansion runs, skipping any leading
+/// `NAME=value` environment assignments: `TERM=xterm-256color ssh` gives `ssh`.
+/// Falls back to the first word when the expansion is only assignments.
+pub fn command_word_of_expansion(expansion: &str) -> &str {
+    let mut rest = expansion.trim_start();
+    loop {
+        let (word, remainder) = split_first_shell_word(rest);
+        if word.is_empty() {
+            return expansion.split_whitespace().next().unwrap_or(expansion);
+        }
+        if !is_env_assignment(word) {
+            return word;
+        }
+        rest = remainder.trim_start();
+    }
+}
+
 #[cfg(not(test))]
 pub mod bash;
 
@@ -367,6 +422,29 @@ mod tests {
         assert_eq!(tb.expand_filename("'~'"), "~");
         assert_eq!(tb.expand_filename("\\~"), "~");
         assert_eq!(tb.expand_path("'$X'"), format!("{}/$X", tb.cwd()));
+    }
+
+    #[test]
+    fn test_backend_resolves_completion_script_for_env_prefixed_alias() {
+        let tb = TestBackend::new();
+        tb.set_alias("ssh", "TERM=xterm-256color ssh");
+        let path = tb.resolve_completion_script_path("ssh", Some("/tmp/flyline-completions"));
+        assert_eq!(
+            path,
+            std::path::PathBuf::from("/tmp/flyline-completions/ssh")
+        );
+    }
+
+    #[test]
+    fn command_word_of_expansion_skips_env_assignments() {
+        assert_eq!(command_word_of_expansion("ls -la"), "ls");
+        assert_eq!(command_word_of_expansion("TERM=xterm-256color ssh"), "ssh");
+        assert_eq!(command_word_of_expansion("A=1 B=2 git diff"), "git");
+        assert_eq!(command_word_of_expansion("A='two words' cat"), "cat");
+        assert_eq!(command_word_of_expansion("  A=1   cmd  "), "cmd");
+        assert_eq!(command_word_of_expansion("2FOO=bar cmd"), "2FOO=bar");
+        assert_eq!(command_word_of_expansion("A=1 B=2"), "A=1");
+        assert_eq!(command_word_of_expansion(""), "");
     }
 
     #[test]
